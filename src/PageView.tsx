@@ -231,6 +231,9 @@ function localBox(a: Annotation, el: HTMLElement | null, zoom = 1) {
   }
 }
 
+/** Room beside each page for side notes, as a share of the page width. */
+export const SIDE_SPACE = 0.75;
+
 const isShapeTool = (t: Tool): t is ShapeKind => isLineShape(t) || t === "rect" || t === "ellipse";
 
 type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
@@ -250,6 +253,8 @@ export const PageView = memo(function PageView({ pdfPage, pageRef, annotations, 
   const vp = viewportFor(pdfPage, pageRef.rot);
   const w = vp.width;
   const h = vp.height;
+  /** How far beside the page (each side, page units) notes can go. */
+  const side = SIDE_SPACE * w;
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
@@ -329,8 +334,9 @@ export const PageView = memo(function PageView({ pdfPage, pageRef, annotations, 
 
   const toPage = (e: { clientX: number; clientY: number }): Point => {
     const r = wrapRef.current!.getBoundingClientRect();
+    // The space beside the page can be written on too (side notes).
     return [
-      Math.min(w, Math.max(0, (e.clientX - r.left) / zoom)),
+      Math.min(w + side, Math.max(-side, (e.clientX - r.left) / zoom)),
       Math.min(h, Math.max(0, (e.clientY - r.top) / zoom)),
     ];
   };
@@ -351,10 +357,8 @@ export const PageView = memo(function PageView({ pdfPage, pageRef, annotations, 
       setDraft({ kind: tool, x0: x, y0: y, x1: x, y1: y });
     } else if (tool === "text") {
       e.preventDefault();
-      if (api.editingId) {
-        api.finishEdit();
-        return;
-      }
+      // Finish the box being typed in and start the next one with the same click.
+      if (api.editingId) api.finishEdit();
       const t: TextAnnotation = {
         id: newId(),
         pageId: pageRef.id,
@@ -862,6 +866,7 @@ export const PageView = memo(function PageView({ pdfPage, pageRef, annotations, 
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
       >
+        <div className="side-space" style={{ left: -side * zoom, right: -side * zoom }} />
         <div
           ref={textLayerRef}
           className="textLayer"

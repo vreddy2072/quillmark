@@ -157,6 +157,13 @@ export interface EditorProps {
   onToggleHistory: () => void;
 }
 
+type PageAlign = "left" | "center" | "right";
+const ALIGNS: { id: PageAlign; label: string }[] = [
+  { id: "left", label: "Pages on the left" },
+  { id: "center", label: "Pages in the centre" },
+  { id: "right", label: "Pages on the right" },
+];
+
 const SIG_EVENT = "quillmark-signatures-changed";
 
 export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, historyOpen, onToggleHistory }: EditorProps) {
@@ -169,6 +176,23 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
   const [markerWidth, setMarkerWidth] = useState(MARKER_WIDTHS[1]);
   const [lineDash, setLineDash] = useState<LineDash>("solid");
   const [matrixRows, setMatrixRows] = useState(2);
+  // Where pages sit in the window: left, centre or right. Remembered between visits.
+  const [pageAlign, setPageAlign] = useState<PageAlign>(() => {
+    try {
+      const v = localStorage.getItem("quillmark.pageAlign");
+      return v === "left" || v === "right" ? v : "center";
+    } catch {
+      return "center";
+    }
+  });
+  const pickAlign = (a: PageAlign) => {
+    setPageAlign(a);
+    try {
+      localStorage.setItem("quillmark.pageAlign", a);
+    } catch {
+      /* private window: just don't remember it */
+    }
+  };
   const [matrixCols, setMatrixCols] = useState(2);
   const [matrixBracket, setMatrixBracket] = useState<MatrixBracket>("square");
   const [fontSize, setFontSize] = useState(11);
@@ -1218,6 +1242,9 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
           file.pdf.pages,
           { pages: [ref], annotations: include, fields: docRef.current.fields },
           file.pdf.fields,
+          [],
+          // Keep the page's own size so the box lines up.
+          { widenForSideNotes: false },
         );
         const tmp = await openPdf(bytes);
         try {
@@ -1334,10 +1361,10 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
 
         <div className="tools" role="toolbar" aria-label="Tools">
           {toolBtn("select", "Select", "V", icons.select)}
-          {toolBtn("text", "Text", "T", icons.text)}
           {toolBtn("marker", "Marker", "M", icons.marker)}
           {toolBtn("highlight", "Highlight", "H", icons.highlight)}
           {toolBtn("whiteout", "Whiteout", "W", icons.whiteout)}
+          {toolBtn("text", "Text", "T", icons.text)}
           {toolBtn("edittext", "Edit PDF text", "E", icons.editText)}
           {toolBtn("area", "Select block", "B", icons.area)}
           <span className="tool-sep" />
@@ -1508,7 +1535,7 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
                 </div>
               </div>
             ) : (
-              <div className="pages">
+              <div className="pages" data-align={pageAlign}>
                 {doc.pages.map((p) => (
                   <PageView
                     key={p.id}
@@ -1676,6 +1703,17 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
           )}
             </div>
             <div className="rail-foot">
+              <div className="align-group" role="group" aria-label="Page position">
+                {ALIGNS.map(({ id, label }) => (
+                  <button key={id} className={`align-btn ${pageAlign === id ? "on" : ""}`} onClick={() => pickAlign(id)} title={label} aria-label={label} aria-pressed={pageAlign === id}>
+                    <svg width="13" height="12" viewBox="0 0 16 14" aria-hidden="true">
+                      <rect x="0.75" y="0.75" width="14.5" height="12.5" rx="2" fill="none" stroke="currentColor" strokeWidth="1.2" opacity="0.45" />
+                      <rect x={id === "left" ? 2.5 : id === "center" ? 5.5 : 8.5} y="3" width="5" height="8" rx="0.8" fill="currentColor" />
+                    </svg>
+                  </button>
+                ))}
+              </div>
+              <span className="hsep" />
               <span className="page-ind" title="Current page">
                 {Math.min(currentPage + 1, doc.pages.length)}
                 <span className="of">of {doc.pages.length}</span>

@@ -115,6 +115,13 @@ Selected items can be resized from any corner or side. Zooming keeps the same sp
 
 Also: Ctrl+O open, Ctrl+Z undo, Ctrl+Y redo, Delete removes the selected item, Ctrl+C copies selected document text, Ctrl+V pastes copied text (as a text box you can drag and double-click to edit) or a copied image onto the page you are looking at.
 
+
+### Side notes and page position
+
+The grey space beside each page works like the page: write, draw, type text, paste or drag pictures there for notes and reference. When you save, a page with side notes is widened just enough to hold them, so they show in any PDF reader and when printed (pages without side notes keep their size). Reopened in Quillmark, they can still be moved and edited.
+
+The three small buttons above the page number (bottom right) put the pages on the left, in the centre or on the right of the window, at the zoom you're using. Pages on the left leave the most room for notes on the right. Quillmark remembers your choice.
+
 ## Known limits
 
 - Text is saved in Helvetica. Characters outside Western European (WinAnsi)

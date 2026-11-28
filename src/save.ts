@@ -19,7 +19,7 @@ import {
 import type { PDFPageProxy, Widget } from "./pdf";
 import { viewportFor } from "./pdf";
 import { embedEditable } from "./editable";
-import { dashPattern, hasArrowHead, isLineShape, matrixBaseline, matrixBracketPath, matrixCell, matrixStroke, rotatePoint, shaftPath, shapeHead, smoothPath } from "./geometry";
+import { dashPattern, hasArrowHead, inkBounds, isLineShape, shapeLineBounds, matrixBaseline, matrixBracketPath, matrixCell, matrixStroke, rotatePoint, shaftPath, shapeHead, smoothPath } from "./geometry";
 import {
   FONTS,
   HIGHLIGHT_OPACITY,
@@ -99,12 +99,54 @@ function fillFields(doc: PDFDocument, fields: Record<string, FieldValue>, origin
  * a copy of the original PDF and return the new bytes. Annotations are merged
  * into the page content.
  */
+
+type Bounds = { x0: number; y0: number; x1: number; y1: number };
+const fromBox = (b: { x: number; y: number; w: number; h: number }): Bounds => ({ x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h });
+
+/** Edges (page view units) of an item, for widening pages to hold side notes. */
+async function itemBounds(a: Annotation, font: (name: StandardFonts) => Promise<PDFFont>): Promise<Bounds | null> {
+  const span = (pts: Point[]): Bounds => ({
+    x0: Math.min(...pts.map((p) => p[0])),
+    y0: Math.min(...pts.map((p) => p[1])),
+    x1: Math.max(...pts.map((p) => p[0])),
+    y1: Math.max(...pts.map((p) => p[1])),
+  });
+  const turned = (x: number, y: number, w: number, h: number, rot: number) =>
+    span([[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map((p) => rotatePoint(p as Point, rot, [x, y])));
+  switch (a.kind) {
+    case "ink":
+      return fromBox(inkBounds(a.points, a.width / 2));
+    case "shape": {
+      if (isLineShape(a.shape)) return fromBox(shapeLineBounds(a, a.width / 2 + 4));
+      const hw = a.width / 2;
+      return { x0: Math.min(a.x1, a.x2) - hw, y0: Math.min(a.y1, a.y2) - hw, x1: Math.max(a.x1, a.x2) + hw, y1: Math.max(a.y1, a.y2) + hw };
+    }
+    case "mark":
+      return { x0: a.x, y0: a.y, x1: a.x + a.size, y1: a.y + a.size };
+    case "highlight":
+    case "whiteout":
+    case "matrix":
+      return { x0: a.x, y0: a.y, x1: a.x + a.w, y1: a.y + a.h };
+    case "image":
+      return turned(a.x, a.y, a.w, a.h, a.rot);
+    case "text": {
+      if (!a.text.trim()) return null;
+      const f = await font(STD[a.font][a.bold ? 1 : 0]);
+      const lines = a.text.split("\n");
+      const w = Math.max(...lines.map((l) => f.widthOfTextAtSize(encodable(f, l), a.size)));
+      return turned(a.x, a.y, w, lines.length * a.size * TEXT_LINE_HEIGHT, a.rot);
+    }
+  }
+}
+
 export async function buildEditedPdf(
   original: Uint8Array,
   pdfPages: PDFPageProxy[],
   state: DocState,
   originalFields: Record<string, FieldValue> = {},
   _widgets: Widget[] = [],
+  /** Saved pages grow sideways to hold anything placed beside them. */
+  { widenForSideNotes = true }: { widenForSideNotes?: boolean } = {},
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.load(original, { ignoreEncryption: true });
   const libPages = doc.getPages();
@@ -280,6 +322,35 @@ export async function buildEditedPdf(
           rotate: degrees(angleOf(corner, a.rot)),
           ...(a.blend === "multiply" ? { blendMode: BlendMode.Multiply } : {}),
         });
+      }
+    }
+    // Side notes: widen the page so things written beside it are kept.
+    // (After the page is turned, notes beside it can end up above or below.)
+    if (widenForSideNotes) {
+      let [lx, ly, hx, hy] = [0, 0, vp.width, vp.height];
+      for (const a of anns) {
+        const b = await itemBounds(a, font);
+        if (!b) continue;
+        lx = Math.min(lx, b.x0);
+        ly = Math.min(ly, b.y0);
+        hx = Math.max(hx, b.x1);
+        hy = Math.max(hy, b.y1);
+      }
+      const pad = 12;
+      const out = (v: number, edge: number, dir: 1 | -1) => (dir * (v - edge) > 0.5 ? v + dir * pad : edge);
+      const l = out(lx, 0, -1);
+      const t = out(ly, 0, -1);
+      const r = out(hx, vp.width, 1);
+      const btm = out(hy, vp.height, 1);
+      if (l !== 0 || t !== 0 || r !== vp.width || btm !== vp.height) {
+        const pts = [toPdf([l, t]), toPdf([r, t]), toPdf([l, btm]), toPdf([r, btm])];
+        const box = page.getMediaBox();
+        const x0 = Math.min(box.x, ...pts.map((p) => p[0]));
+        const y0 = Math.min(box.y, ...pts.map((p) => p[1]));
+        const x1 = Math.max(box.x + box.width, ...pts.map((p) => p[0]));
+        const y1 = Math.max(box.y + box.height, ...pts.map((p) => p[1]));
+        page.setMediaBox(x0, y0, x1 - x0, y1 - y0);
+        page.setCropBox(x0, y0, x1 - x0, y1 - y0);
       }
     }
     if (ref.rot) page.setRotation(degrees((page.getRotation().angle + ref.rot) % 360));

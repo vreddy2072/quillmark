@@ -1923,3 +1923,48 @@ rect.whiteout:hover,
 .handle.bend {
   background: #d97757;
 }
+
+/* Page position: left, centre (default) or right */
+.pages[data-align="left"] {
+  align-items: flex-start;
+}
+.pages[data-align="right"] {
+  align-items: flex-end;
+}
+.align-group {
+  display: flex;
+  gap: 0;
+  padding: 2px;
+  border-radius: 8px;
+  background: #f4f3f0;
+}
+.align-btn {
+  width: 16px;
+  height: 20px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #8a8a8a;
+  cursor: pointer;
+}
+.align-btn:hover {
+  background: #fff;
+}
+.align-btn.on {
+  background: #fff;
+  color: #d97757;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+/* The space beside each page takes side notes; it shows as far as the window allows. */
+.pages {
+  overflow: clip;
+}
+.side-space {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
