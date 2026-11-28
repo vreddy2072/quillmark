@@ -8,7 +8,7 @@ import { buildEditedPdf } from "./save";
 import { extractEditable } from "./editable";
 import { findMatches, type Match } from "./search";
 import { printPdf } from "./print";
-import { dashPattern, rotateAnnotation } from "./geometry";
+import { dashPattern, reshapeMatrix, rotateAnnotation } from "./geometry";
 import { fetchPdf } from "./platform";
 import { HistoryPanel } from "./HistoryPanel";
 import { recordOpen, reopenFile, type HistoryEntry } from "./history";
@@ -22,6 +22,8 @@ import {
   type FontFamily,
   type ImageAnnotation,
   type LineDash,
+  type MatrixAnnotation,
+  type MatrixBracket,
   type TextAnnotation,
   type Tool,
 } from "./types";
@@ -166,6 +168,9 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
   const [highlightWidth, setHighlightWidth] = useState(HL_WIDTHS[1]);
   const [markerWidth, setMarkerWidth] = useState(MARKER_WIDTHS[1]);
   const [lineDash, setLineDash] = useState<LineDash>("solid");
+  const [matrixRows, setMatrixRows] = useState(2);
+  const [matrixCols, setMatrixCols] = useState(2);
+  const [matrixBracket, setMatrixBracket] = useState<MatrixBracket>("square");
   const [fontSize, setFontSize] = useState(11);
   const [font, setFont] = useState<FontFamily>("helvetica");
   const [bold, setBold] = useState(false);
@@ -860,7 +865,7 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
   const selHl = selected?.kind === "ink" && !!selected.hl;
   const pickColor = (c: string) => {
     setColor(c);
-    if (!selHl) applyToSelected({ color: c }, ["ink", "text", "mark", "shape"]);
+    if (!selHl) applyToSelected({ color: c }, ["ink", "text", "mark", "shape", "matrix"]);
   };
   const pickHighlight = (c: string) => {
     setHighlightColor(c);
@@ -880,16 +885,36 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
   };
   const pickFontSize = (s: number) => {
     setFontSize(s);
-    applyToSelected({ size: s }, ["text"]);
+    if (selected?.kind === "matrix") {
+      // Keep the cells in proportion to the text.
+      const k = s / selected.size;
+      applyToSelected({ size: s, w: selected.w * k, h: selected.h * k }, ["matrix"]);
+    } else applyToSelected({ size: s }, ["text"]);
+  };
+  const pickBracket = (b: MatrixBracket) => {
+    setMatrixBracket(b);
+    applyToSelected({ bracket: b }, ["matrix"]);
+  };
+  /** Change the number of rows or columns, for new matrices and the selected one. */
+  const stepMatrix = (dim: "rows" | "cols", d: number) => {
+    const m = selected?.kind === "matrix" ? selected : null;
+    const cur = m ? m[dim] : dim === "rows" ? matrixRows : matrixCols;
+    const n = Math.max(1, Math.min(10, cur + d));
+    if (dim === "rows") setMatrixRows(n);
+    else setMatrixCols(n);
+    if (m && n !== cur) {
+      const next = dim === "rows" ? reshapeMatrix(m, n, m.cols) : reshapeMatrix(m, m.rows, n);
+      commitAnns(docRef.current.annotations.map((a) => (a.id === m.id ? next : a)));
+    }
   };
   const pickFont = (f: FontFamily) => {
     setFont(f);
-    applyToSelected({ font: f }, ["text"]);
+    applyToSelected({ font: f }, ["text", "matrix"]);
   };
   const toggleBold = () => {
-    const b = selected?.kind === "text" ? !selected.bold : !bold;
+    const b = selected?.kind === "text" || selected?.kind === "matrix" ? !selected.bold : !bold;
     setBold(b);
-    applyToSelected({ bold: b }, ["text"]);
+    applyToSelected({ bold: b }, ["text", "matrix"]);
   };
   const pickMarkSize = (s: number) => {
     setMarkSize(s);
@@ -1016,12 +1041,19 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
               : a.kind === "ink"
                 ? { ...a, points: a.points.map(([x, y]) => [x + dx, y + dy] as [number, number]) }
                 : a.kind === "shape"
-                  ? { ...a, x1: a.x1 + dx, y1: a.y1 + dy, x2: a.x2 + dx, y2: a.y2 + dy }
+                  ? {
+                      ...a,
+                      x1: a.x1 + dx,
+                      y1: a.y1 + dy,
+                      x2: a.x2 + dx,
+                      y2: a.y2 + dy,
+                      ...(a.cx !== undefined && a.cy !== undefined ? { cx: a.cx + dx, cy: a.cy + dy } : {}),
+                    }
                   : { ...a, x: a.x + dx, y: a.y + dy },
           ),
         );
       } else if (!mod && !e.altKey && file) {
-        const map: Record<string, Tool> = { v: "select", t: "text", m: "marker", h: "highlight", w: "whiteout", e: "edittext", b: "area", l: "line", a: "arrow", r: "rect", o: "ellipse", c: "check", x: "cross" };
+        const map: Record<string, Tool> = { v: "select", t: "text", m: "marker", h: "highlight", w: "whiteout", e: "edittext", b: "area", l: "line", a: "arrow", u: "curve", j: "curvearrow", r: "rect", o: "ellipse", g: "matrix", c: "check", x: "cross" };
         if (map[k]) {
           finishEdit();
           setPlacing(null);
@@ -1153,6 +1185,9 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
       color,
       markerWidth,
       lineDash,
+      matrixRows,
+      matrixCols,
+      matrixBracket,
       highlightColor,
       highlightWidth,
       fontSize,
@@ -1223,7 +1258,7 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
       finishEdit,
       setField,
     }),
-    [tool, zoom, color, markerWidth, lineDash, highlightColor, highlightWidth, fontSize, font, bold, markSize, selectedId, editingId, commitAnns, place, checkpoint, updateLive, finishEdit, setField, file, pendingBlock, commitBlock],
+    [tool, zoom, color, markerWidth, lineDash, matrixRows, matrixCols, matrixBracket, highlightColor, highlightWidth, fontSize, font, bold, markSize, selectedId, editingId, commitAnns, place, checkpoint, updateLive, finishEdit, setField, file, pendingBlock, commitBlock],
   );
 
   useEffect(() => {
@@ -1250,25 +1285,29 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
   );
 
   const sk = selected?.kind;
-  const shapeTool = tool === "line" || tool === "arrow" || tool === "rect" || tool === "ellipse";
-  const showInk = ["marker", "text", "check", "cross", "whiteout"].includes(tool) || shapeTool || (sk === "ink" && !selHl) || sk === "text" || sk === "mark" || sk === "shape";
+  const shapeTool = tool === "line" || tool === "arrow" || tool === "curve" || tool === "curvearrow" || tool === "rect" || tool === "ellipse";
+  const matrixOn = tool === "matrix" || sk === "matrix";
+  const showInk = ["marker", "text", "check", "cross", "whiteout"].includes(tool) || shapeTool || matrixOn || (sk === "ink" && !selHl) || sk === "text" || sk === "mark" || sk === "shape";
   const showWidth = tool === "marker" || shapeTool || (sk === "ink" && !selHl) || sk === "shape";
-  const showFont = tool === "text" || tool === "whiteout" || sk === "text" || (tool === "place" && placing?.kind === "date");
+  const showFont = tool === "text" || tool === "whiteout" || sk === "text" || matrixOn || (tool === "place" && placing?.kind === "date");
   const showHl = tool === "highlight" || sk === "highlight" || selHl;
   const showMark = tool === "check" || tool === "cross" || sk === "mark";
-  const curColor = sk === "ink" || sk === "text" || sk === "mark" || sk === "shape" ? (selected as { color: string }).color : color;
-  const curFont = sk === "text" ? (selected as TextAnnotation).font : font;
-  const curSize = sk === "text" ? (selected as TextAnnotation).size : fontSize;
-  const curBold = sk === "text" ? (selected as TextAnnotation).bold : bold;
+  const curColor = sk === "ink" || sk === "text" || sk === "mark" || sk === "shape" || sk === "matrix" ? (selected as { color: string }).color : color;
+  const curFont = sk === "text" || sk === "matrix" ? (selected as TextAnnotation | MatrixAnnotation).font : font;
+  const curSize = sk === "text" || sk === "matrix" ? (selected as TextAnnotation | MatrixAnnotation).size : fontSize;
+  const selMatrix = sk === "matrix" ? (selected as MatrixAnnotation) : null;
+  const curBold = sk === "text" || sk === "matrix" ? !!(selected as TextAnnotation | MatrixAnnotation).bold : bold;
 
   let hint = "";
   if (tool === "place") hint = placing?.kind === "date" ? "Click where the date should go. Esc to cancel." : `Click where the ${placing?.kind === "image" ? placing.role : ""} should go. Esc to cancel.`;
   else if (tool === "highlight") hint = "Drag along a line of text. Hold Shift for a straight line.";
+  else if (tool === "curve" || tool === "curvearrow") hint = "Drag from start to end, then pick Select and drag the middle dot to bend it.";
   else if (shapeTool) hint = tool === "line" || tool === "arrow" ? "Drag to draw. Hold Shift for straight or 45° lines." : `Drag to draw. Hold Shift for a ${tool === "rect" ? "square" : "circle"}.`;
   else if (tool === "area") hint = "Drag a box around part of the page to pick it up. Then drag it to move it, or press Ctrl+X to cut it.";
   else if (tool === "edittext") hint = "Click a line of the document's text to retype it. The old words are covered over.";
   else if (tool === "whiteout") hint = "Drag over anything to cover it, like correction tape. Double-click a covered area to type new text.";
   else if (tool === "check" || tool === "cross") hint = "Click a box to mark it.";
+  else if (tool === "matrix") hint = "Click to place a matrix, then type. Tab moves to the next cell, Enter to the row below, Esc finishes.";
 
   const sigs = signatures.filter((s) => s.kind === "signature");
   const inits = signatures.filter((s) => s.kind === "initials");
@@ -1299,8 +1338,11 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
           <span className="tool-sep" />
           {toolBtn("line", "Line", "L", icons.line)}
           {toolBtn("arrow", "Arrow", "A", icons.arrow)}
+          {toolBtn("curve", "Curve", "U", icons.curve)}
+          {toolBtn("curvearrow", "Curved arrow", "J", icons.curveArrow)}
           {toolBtn("rect", "Rectangle", "R", icons.rect)}
           {toolBtn("ellipse", "Ellipse / circle", "O", icons.ellipse)}
+          {toolBtn("matrix", "Matrix", "G", icons.matrix)}
           <span className="tool-sep" />
           {toolBtn("check", "Check", "C", icons.check)}
           {toolBtn("cross", "Cross", "X", icons.cross)}
@@ -1581,6 +1623,34 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
                 >
                   <span className="hl-bar" style={{ height: wd * 0.75, background: highlightColor }} />
                 </button>
+              ))}
+            </div>
+          )}
+          {matrixOn && (
+            <div className="opt">
+              <span className="label">Matrix</span>
+              {(["square", "round"] as const).map((b) => (
+                <button
+                  key={b}
+                  className={`chip bracket-chip ${(selMatrix?.bracket ?? matrixBracket) === b ? "on" : ""}`}
+                  onClick={() => pickBracket(b)}
+                  title={b === "square" ? "Square brackets" : "Round brackets"}
+                  aria-label={b === "square" ? "Square brackets" : "Round brackets"}
+                >
+                  {b === "square" ? "[ ]" : "( )"}
+                </button>
+              ))}
+              {(["rows", "cols"] as const).map((dim) => (
+                <div key={dim} className="stepper" aria-label={dim === "rows" ? "Rows" : "Columns"}>
+                  <span className="stepper-label">{dim === "rows" ? "Rows" : "Cols"}</span>
+                  <button className="chip" onClick={() => stepMatrix(dim, -1)} aria-label={dim === "rows" ? "Fewer rows" : "Fewer columns"} title={dim === "rows" ? "Remove a row" : "Remove a column"}>
+                    −
+                  </button>
+                  <span className="stepper-n">{selMatrix ? selMatrix[dim] : dim === "rows" ? matrixRows : matrixCols}</span>
+                  <button className="chip" onClick={() => stepMatrix(dim, 1)} aria-label={dim === "rows" ? "More rows" : "More columns"} title={dim === "rows" ? "Add a row" : "Add a column"}>
+                    +
+                  </button>
+                </div>
               ))}
             </div>
           )}

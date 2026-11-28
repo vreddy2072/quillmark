@@ -1,7 +1,28 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { backgroundHex, backgroundToAlpha, rgbHex, sampleBackground } from "./block";
 import { pdfjs, toViewRect, viewportFor, type PDFPageProxy, type Widget } from "./pdf";
-import { arrowHead, dashPattern, inkBounds, rotatePoint, smoothPath, snapShape } from "./geometry";
+import {
+  controlFromMid,
+  curveControl,
+  curveMid,
+  dashPattern,
+  defaultBend,
+  hasArrowHead,
+  isCurve,
+  isLineShape,
+  shaftPath,
+  shapeHead,
+  shapeLineBounds,
+  inkBounds,
+  matrixBaseline,
+  matrixBracketPath,
+  matrixCell,
+  matrixSize,
+  matrixStroke,
+  rotatePoint,
+  smoothPath,
+  snapShape,
+} from "./geometry";
 import {
   FONTS,
   HIGHLIGHT_OPACITY,
@@ -10,6 +31,8 @@ import {
   newId,
   type Annotation,
   type FieldValue,
+  type MatrixAnnotation,
+  type MatrixBracket,
   type PageRef,
   type Point,
   type ShapeAnnotation,
@@ -39,6 +62,9 @@ export interface PageApi {
   font: TextAnnotation["font"];
   bold: boolean;
   markSize: number;
+  matrixRows: number;
+  matrixCols: number;
+  matrixBracket: MatrixBracket;
   selectedId: string | null;
   editingId: string | null;
   create: (a: Annotation, opts?: { edit?: boolean; keepTool?: boolean }) => void;
@@ -187,6 +213,7 @@ function localBox(a: Annotation, el: HTMLElement | null, zoom = 1) {
     case "image":
     case "highlight":
     case "whiteout":
+    case "matrix":
       return { x: a.x, y: a.y, w: a.w, h: a.h };
     case "mark":
       return { x: a.x, y: a.y, w: a.size, h: a.size };
@@ -195,7 +222,8 @@ function localBox(a: Annotation, el: HTMLElement | null, zoom = 1) {
     case "text":
       return { x: a.x, y: a.y, w: el ? el.offsetWidth / zoom : 0, h: el ? el.offsetHeight / zoom : 0 };
     case "shape": {
-      const pad = a.shape === "line" || a.shape === "arrow" ? a.width / 2 + 3 : 0;
+      if (isLineShape(a.shape)) return shapeLineBounds(a, a.width / 2 + 3);
+      const pad = 0;
       const x = Math.min(a.x1, a.x2) - pad;
       const y = Math.min(a.y1, a.y2) - pad;
       return { x, y, w: Math.abs(a.x2 - a.x1) + pad * 2, h: Math.abs(a.y2 - a.y1) + pad * 2 };
@@ -203,7 +231,7 @@ function localBox(a: Annotation, el: HTMLElement | null, zoom = 1) {
   }
 }
 
-const isShapeTool = (t: Tool): t is ShapeKind => t === "line" || t === "arrow" || t === "rect" || t === "ellipse";
+const isShapeTool = (t: Tool): t is ShapeKind => isLineShape(t) || t === "rect" || t === "ellipse";
 
 type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 const HANDLES: { h: Handle; fx: number; fy: number; cursor: string }[] = [
@@ -341,6 +369,31 @@ export const PageView = memo(function PageView({ pdfPage, pageRef, annotations, 
         rot: 0,
       };
       api.create(t, { edit: true });
+    } else if (tool === "matrix") {
+      e.preventDefault();
+      if (api.editingId) {
+        api.finishEdit();
+        return;
+      }
+      const { matrixRows: rows, matrixCols: cols, fontSize: size } = api;
+      const sz = matrixSize(rows, cols, size);
+      const m: MatrixAnnotation = {
+        id: newId(),
+        pageId: pageRef.id,
+        kind: "matrix",
+        x: Math.max(0, Math.min(w - sz.w, x - sz.w / 2)),
+        y: Math.max(0, Math.min(h - sz.h, y - sz.h / 2)),
+        ...sz,
+        rows,
+        cols,
+        cells: Array(rows * cols).fill(""),
+        bracket: api.matrixBracket,
+        color: api.color,
+        size,
+        font: api.font,
+        ...(api.bold ? { bold: true } : {}),
+      };
+      api.create(m, { edit: true });
     } else if (tool === "check" || tool === "cross") {
       const s = api.markSize;
       api.create(
@@ -401,6 +454,7 @@ export const PageView = memo(function PageView({ pdfPage, pageRef, annotations, 
             color: api.color,
             width: api.markerWidth,
             ...(api.lineDash !== "solid" ? { dash: api.lineDash } : {}),
+            ...(isCurve(draft.shape) ? (([cx, cy]) => ({ cx, cy }))(defaultBend(draft.x0, draft.y0, draft.x1, draft.y1)) : {}),
           },
           { keepTool: true },
         );
@@ -521,7 +575,13 @@ export const PageView = memo(function PageView({ pdfPage, pageRef, annotations, 
       if (orig.kind === "ink") {
         api.updateLive(orig.id, { points: orig.points.map(([px, py]) => [px + dx, py + dy] as Point) });
       } else if (orig.kind === "shape") {
-        api.updateLive(orig.id, { x1: orig.x1 + dx, y1: orig.y1 + dy, x2: orig.x2 + dx, y2: orig.y2 + dy });
+        api.updateLive(orig.id, {
+          x1: orig.x1 + dx,
+          y1: orig.y1 + dy,
+          x2: orig.x2 + dx,
+          y2: orig.y2 + dy,
+          ...(orig.cx !== undefined && orig.cy !== undefined ? { cx: orig.cx + dx, cy: orig.cy + dy } : {}),
+        });
       } else {
         api.updateLive(orig.id, { x: orig.x + dx, y: orig.y + dy });
       }
@@ -625,6 +685,10 @@ export const PageView = memo(function PageView({ pdfPage, pageRef, annotations, 
       const nb = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
       if (a.kind === "image" || a.kind === "highlight" || a.kind === "whiteout") {
         api.updateLive(a.id, nb);
+      } else if (a.kind === "matrix") {
+        // Text grows with the matrix from a corner; a side only spaces the cells.
+        const k = Math.min(nb.w / b0.w, nb.h / b0.h);
+        api.updateLive(a.id, { ...nb, size: Math.round(Math.max(4, Math.min(144, a.size * k)) * 2) / 2 });
       } else if (a.kind === "mark") {
         api.updateLive(a.id, { x: nb.x, y: nb.y, size: Math.max(nb.w, nb.h) });
       } else if (a.kind === "text") {
@@ -648,6 +712,23 @@ export const PageView = memo(function PageView({ pdfPage, pageRef, annotations, 
     window.addEventListener("pointerup", up);
   };
 
+  /** Drag the middle of a curve to bend it. */
+  const startBend = (e: React.PointerEvent, a: ShapeAnnotation) => {
+    e.stopPropagation();
+    e.preventDefault();
+    api.checkpoint();
+    const move = (ev: PointerEvent) => {
+      const [cx, cy] = controlFromMid(a, toPage(ev));
+      api.updateLive(a.id, { cx, cy });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
   /** Drag one end of a line or arrow. */
   const startEndpoint = (e: React.PointerEvent, a: ShapeAnnotation, end: 1 | 2) => {
     e.stopPropagation();
@@ -657,7 +738,15 @@ export const PageView = memo(function PageView({ pdfPage, pageRef, annotations, 
       let [px, py] = toPage(ev);
       const [ox, oy] = end === 1 ? [a.x2, a.y2] : [a.x1, a.y1];
       if (ev.shiftKey) [px, py] = snapShape(a.shape, ox, oy, px, py);
-      api.updateLive(a.id, end === 1 ? { x1: px, y1: py } : { x2: px, y2: py });
+      const patch: Partial<ShapeAnnotation> = end === 1 ? { x1: px, y1: py } : { x2: px, y2: py };
+      if (isCurve(a.shape)) {
+        // Keep the bend in step: its control point moves half as far as the end.
+        const [cx, cy] = curveControl(a);
+        const [ex, ey] = end === 1 ? [a.x1, a.y1] : [a.x2, a.y2];
+        patch.cx = cx + (px - ex) / 2;
+        patch.cy = cy + (py - ey) / 2;
+      }
+      api.updateLive(a.id, patch);
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
@@ -841,9 +930,9 @@ export const PageView = memo(function PageView({ pdfPage, pageRef, annotations, 
                 </g>
               );
           else if (a.kind === "shape") {
-            const line = a.shape === "line" || a.shape === "arrow";
-            const head = a.shape === "arrow" ? arrowHead(a.x1, a.y1, a.x2, a.y2, a.width) : null;
-            const shaft = line ? `M ${a.x1} ${a.y1} L ${a.x2} ${a.y2}` : "";
+            const line = isLineShape(a.shape);
+            const head = hasArrowHead(a.shape) ? shapeHead(a, a.width) : null;
+            const shaft = line ? shaftPath(a) : "";
             const headD = head ? `M ${head[0][0]} ${head[0][1]} L ${a.x2} ${a.y2} L ${head[1][0]} ${head[1][1]}` : "";
             const d = shaft + (headD ? ` ${headD}` : "");
             const solid = { fill: "none", stroke: a.color, strokeWidth: a.width, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
@@ -880,6 +969,54 @@ export const PageView = memo(function PageView({ pdfPage, pageRef, annotations, 
                     <ellipse cx={cx} cy={cy} rx={rx} ry={ry} {...hit} />
                   </>
                 )}
+              </g>
+            );
+          } else if (a.kind === "matrix") {
+            const editing = a.id === api.editingId;
+            item = (
+              <g data-kind="matrix" onDoubleClick={() => api.startEdit(a.id)}>
+                <path d={matrixBracketPath(a)} fill="none" stroke={a.color} strokeWidth={matrixStroke(a)} strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />
+                {!editing &&
+                  a.cells.map((t, i) => {
+                    if (!t.trim()) return null;
+                    const cell = matrixCell(a, Math.floor(i / a.cols), i % a.cols);
+                    return (
+                      <text
+                        key={i}
+                        x={cell.x + cell.w / 2}
+                        y={matrixBaseline(cell, a.size)}
+                        textAnchor="middle"
+                        fontSize={a.size}
+                        fontFamily={FONTS[a.font].css}
+                        fontWeight={a.bold ? 700 : 400}
+                        fill={a.color}
+                        style={{ whiteSpace: "pre" }}
+                        pointerEvents="none"
+                      >
+                        {t.trim()}
+                      </text>
+                    );
+                  })}
+                <rect
+                  x={a.x}
+                  y={a.y}
+                  width={a.w}
+                  height={a.h}
+                  fill="transparent"
+                  style={{ pointerEvents: selectable || tool === "matrix" ? "all" : "none", cursor: tool === "matrix" ? "text" : undefined }}
+                  onPointerDown={(e) => {
+                    if (tool === "matrix" && e.button === 0) {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      if (api.editingId !== a.id) {
+                        if (api.editingId) api.finishEdit();
+                        api.startEdit(a.id);
+                      }
+                      return;
+                    }
+                    startMove(e, a);
+                  }}
+                />
               </g>
             );
           } else if (a.kind === "ink")
@@ -930,11 +1067,12 @@ export const PageView = memo(function PageView({ pdfPage, pageRef, annotations, 
               const solid = { fill: "none", stroke: api.color, strokeWidth: api.markerWidth, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
               const st = { ...solid, strokeDasharray: dashPattern(api.lineDash, api.markerWidth)?.join(" ") };
               const { shape, x0, y0, x1, y1 } = draft;
-              if (shape === "line" || shape === "arrow") {
-                const hd = shape === "arrow" ? arrowHead(x0, y0, x1, y1, api.markerWidth) : null;
+              if (isLineShape(shape)) {
+                const ends = { shape, x1: x0, y1: y0, x2: x1, y2: y1 };
+                const hd = hasArrowHead(shape) ? shapeHead(ends, api.markerWidth) : null;
                 return (
                   <>
-                    <path d={`M ${x0} ${y0} L ${x1} ${y1}`} {...st} />
+                    <path d={shaftPath(ends)} {...st} />
                     {hd && <path d={`M ${hd[0][0]} ${hd[0][1]} L ${x1} ${y1} L ${hd[1][0]} ${hd[1][1]}`} {...solid} />}
                   </>
                 );
@@ -997,16 +1135,30 @@ export const PageView = memo(function PageView({ pdfPage, pageRef, annotations, 
         </svg>
 
         {selected && tool === "select" && !api.editingId && (() => {
-          if (selected.kind === "shape" && (selected.shape === "line" || selected.shape === "arrow"))
-            return ([1, 2] as const).map((end) => (
-              <div
-                key={end}
-                className="handle"
-                title="Drag to move this end"
-                style={{ left: (end === 1 ? selected.x1 : selected.x2) * zoom, top: (end === 1 ? selected.y1 : selected.y2) * zoom, zIndex: 1001, cursor: "move" }}
-                onPointerDown={(e) => startEndpoint(e, selected, end)}
-              />
-            ));
+          if (selected.kind === "shape" && isLineShape(selected.shape)) {
+            const mid = isCurve(selected.shape) ? curveMid(selected) : null;
+            return (
+              <>
+                {([1, 2] as const).map((end) => (
+                  <div
+                    key={end}
+                    className="handle"
+                    title="Drag to move this end"
+                    style={{ left: (end === 1 ? selected.x1 : selected.x2) * zoom, top: (end === 1 ? selected.y1 : selected.y2) * zoom, zIndex: 1001, cursor: "move" }}
+                    onPointerDown={(e) => startEndpoint(e, selected, end)}
+                  />
+                ))}
+                {mid && (
+                  <div
+                    className="handle bend"
+                    title="Drag to bend the curve"
+                    style={{ left: mid[0] * zoom, top: mid[1] * zoom, zIndex: 1001, cursor: "grab" }}
+                    onPointerDown={(e) => startBend(e, selected)}
+                  />
+                )}
+              </>
+            );
+          }
           if ((selected.kind === "text" || selected.kind === "image") && selected.rot) return null;
           const b = localBox(selected, textEls.current.get(selected.id) ?? null, zoom);
           if (!b.w || !b.h) return null;
@@ -1020,6 +1172,10 @@ export const PageView = memo(function PageView({ pdfPage, pageRef, annotations, 
             />
           ));
         })()}
+
+        {annotations.map((a) =>
+          a.kind === "matrix" && a.id === api.editingId ? <MatrixEditor key={`edit-${a.id}`} a={a} api={api} /> : null,
+        )}
 
         {widgets.map((wd) => (
           <FieldInput key={wd.id} widget={wd} vpConvert={(r) => toViewRect(vp, r)} zoom={zoom} value={fields[wd.name]} api={api} />
@@ -1284,5 +1440,86 @@ function BlockMarquee({ p, zoom, api }: { p: PendingBlock; zoom: number; api: Pa
         onPointerDown={start}
       />
     </>
+  );
+}
+
+/** Typing into a matrix: one box per cell. Tab / Enter move on, Esc finishes. */
+function MatrixEditor({ a, api }: { a: MatrixAnnotation; api: PageApi }) {
+  const { zoom } = api;
+  // Done typing: with the Matrix tool still on, let go of it so the rail's
+  // choices apply to the next matrix rather than this one.
+  const done = () => {
+    api.finishEdit();
+    if (api.tool !== "select") api.select(null);
+  };
+  const refs = useRef<(HTMLInputElement | null)[]>([]);
+  const wrap = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const first = refs.current.findIndex((el, i) => el && !a.cells[i]);
+    refs.current[first >= 0 ? first : 0]?.focus();
+    // Only when editing starts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const go = (i: number) => {
+    const n = a.rows * a.cols;
+    const el = refs.current[((i % n) + n) % n];
+    el?.focus();
+    el?.select();
+  };
+  return (
+    <div
+      ref={wrap}
+      className="matrix-edit"
+      style={{ zIndex: 999 }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onBlur={(e) => {
+        // Finish once the typing cursor leaves the matrix altogether.
+        if (!wrap.current?.contains(e.relatedTarget as Node | null)) done();
+      }}
+    >
+      {a.cells.map((t, i) => {
+        const cell = matrixCell(a, Math.floor(i / a.cols), i % a.cols);
+        return (
+          <input
+            key={i}
+            ref={(el) => {
+              refs.current[i] = el;
+            }}
+            className="matrix-cell"
+            aria-label={`Row ${Math.floor(i / a.cols) + 1}, column ${(i % a.cols) + 1}`}
+            spellCheck={false}
+            value={t}
+            style={{
+              left: (cell.x + 1) * zoom,
+              top: (cell.y + 1) * zoom,
+              width: (cell.w - 2) * zoom,
+              height: (cell.h - 2) * zoom,
+              fontSize: a.size * zoom,
+              fontFamily: FONTS[a.font].css,
+              fontWeight: a.bold ? 700 : 400,
+              color: a.color,
+            }}
+            onChange={(e) => {
+              const cells = a.cells.slice();
+              cells[i] = e.target.value;
+              api.updateLive(a.id, { cells });
+            }}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Tab") {
+                e.preventDefault();
+                go(i + (e.shiftKey ? -1 : 1));
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                go(i + (e.shiftKey ? -a.cols : a.cols));
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                done();
+              }
+            }}
+          />
+        );
+      })}
+    </div>
   );
 }

@@ -1864,3 +1864,62 @@ rect.whiteout:hover,
 .rail .chip.dash-chip.on {
   color: #d97757;
 }
+
+/* Matrix: typing into cells, and the rail controls */
+.matrix-edit {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.matrix-cell {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 2px;
+  border: 1px dashed rgba(217, 119, 87, 0.55);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.55);
+  text-align: center;
+  line-height: 1;
+  outline: none;
+  pointer-events: auto;
+}
+.matrix-cell:focus {
+  border: 1px solid #d97757;
+  background: rgba(255, 255, 255, 0.85);
+}
+.rail .chip.bracket-chip {
+  font-family: "Times New Roman", serif;
+  font-size: 15px;
+  color: #444;
+}
+.rail .chip.bracket-chip.on {
+  color: #d97757;
+}
+.rail .stepper {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin-top: 4px;
+}
+.rail .stepper-label {
+  font-size: 11px;
+  color: #999;
+}
+.rail .stepper-n {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1a1a1a;
+}
+.rail .stepper .chip {
+  height: 22px;
+  font-size: 15px;
+  line-height: 1;
+  color: #444;
+}
+
+/* The bend handle in the middle of a curve */
+.handle.bend {
+  background: #d97757;
+}

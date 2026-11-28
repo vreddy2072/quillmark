@@ -19,7 +19,7 @@ import {
 import type { PDFPageProxy, Widget } from "./pdf";
 import { viewportFor } from "./pdf";
 import { embedEditable } from "./editable";
-import { arrowHead, dashPattern, rotatePoint, smoothPath } from "./geometry";
+import { dashPattern, hasArrowHead, isLineShape, matrixBaseline, matrixBracketPath, matrixCell, matrixStroke, rotatePoint, shaftPath, shapeHead, smoothPath } from "./geometry";
 import {
   FONTS,
   HIGHLIGHT_OPACITY,
@@ -199,20 +199,22 @@ export async function buildEditedPdf(
       } else if (a.kind === "shape") {
         const color = hexToRgb(a.color);
         const dash = dashPattern(a.dash, a.width);
-        const dashed = dash ? { dashArray: dash } : {};
         const border = dash ? { borderDashArray: dash, borderLineCap: LineCapStyle.Round } : {};
-        if (a.shape === "line" || a.shape === "arrow") {
-          const segs: [Point, Point][] = [[[a.x1, a.y1], [a.x2, a.y2]]];
-          if (a.shape === "arrow") {
-            const [h1, h2] = arrowHead(a.x1, a.y1, a.x2, a.y2, a.width);
-            segs.push([h1, [a.x2, a.y2]], [h2, [a.x2, a.y2]]);
-          }
+        if (isLineShape(a.shape)) {
+          // drawSvgPath treats y as pointing down from the origin, so negate y.
+          const flip = (p: Point): Point => {
+            const [x, y] = toPdf(p);
+            return [x, -y];
+          };
+          page.drawSvgPath(shaftPath(a, flip), { x: 0, y: 0, borderColor: color, borderWidth: a.width, borderLineCap: LineCapStyle.Round, ...(dash ? { borderDashArray: dash } : {}) });
           // Only the shaft takes the line style; the arrowhead stays solid.
-          segs.forEach(([p, q], i) => {
-            const [sx, sy] = toPdf(p);
-            const [ex, ey] = toPdf(q);
-            page.drawLine({ start: { x: sx, y: sy }, end: { x: ex, y: ey }, thickness: a.width, color, lineCap: LineCapStyle.Round, ...(i === 0 ? dashed : {}) });
-          });
+          if (hasArrowHead(a.shape)) {
+            for (const hp of shapeHead(a, a.width)) {
+              const [sx, sy] = toPdf(hp);
+              const [ex, ey] = toPdf([a.x2, a.y2]);
+              page.drawLine({ start: { x: sx, y: sy }, end: { x: ex, y: ey }, thickness: a.width, color, lineCap: LineCapStyle.Round });
+            }
+          }
         } else {
           const [px1, py1] = toPdf([a.x1, a.y1]);
           const [px2, py2] = toPdf([a.x2, a.y2]);
@@ -223,6 +225,27 @@ export async function buildEditedPdf(
           if (a.shape === "rect") page.drawRectangle({ x, y, width: w, height: h, borderColor: color, borderWidth: a.width, ...border });
           else page.drawEllipse({ x: x + w / 2, y: y + h / 2, xScale: w / 2, yScale: h / 2, borderColor: color, borderWidth: a.width, ...border });
         }
+      } else if (a.kind === "matrix") {
+        const color = hexToRgb(a.color);
+        // drawSvgPath treats y as pointing down from the origin, so negate y.
+        page.drawSvgPath(
+          matrixBracketPath(a, (p) => {
+            const [x, y] = toPdf(p);
+            return [x, -y];
+          }),
+          { x: 0, y: 0, borderColor: color, borderWidth: matrixStroke(a), borderLineCap: LineCapStyle.Round },
+        );
+        const f = await font(STD[a.font][a.bold ? 1 : 0]);
+        for (let r = 0; r < a.rows; r++)
+          for (let c = 0; c < a.cols; c++) {
+            const txt = encodable(f, (a.cells[r * a.cols + c] ?? "").trim());
+            if (!txt) continue;
+            const cell = matrixCell(a, r, c);
+            const tw = f.widthOfTextAtSize(txt, a.size);
+            const start: Point = [cell.x + (cell.w - tw) / 2, matrixBaseline(cell, a.size)];
+            const [px, py] = toPdf(start);
+            page.drawText(txt, { x: px, y: py, size: a.size, font: f, color, rotate: degrees(angleOf(start, 0)) });
+          }
       } else if (a.kind === "text") {
         if (!a.text.trim()) continue;
         const f = await font(STD[a.font][a.bold ? 1 : 0]);

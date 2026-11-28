@@ -158,6 +158,26 @@ export const icons = {
       <ellipse cx="12" cy="12" rx="8.5" ry="6.5" />
     </Icon>
   ),
+  curve: (
+    <Icon>
+      <path d="M4 18Q12 0 20 18" />
+    </Icon>
+  ),
+  curveArrow: (
+    <Icon>
+      <path d="M4 18Q12 0 20 18" />
+      <path d="M15.6 15.4 20 18l.6-5" />
+    </Icon>
+  ),
+  matrix: (
+    <Icon>
+      <path d="M6.5 4H4v16h2.5M17.5 4H20v16h-2.5" />
+      <circle cx="9.5" cy="9" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="14.5" cy="9" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="9.5" cy="15" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="14.5" cy="15" r="0.9" fill="currentColor" stroke="none" />
+    </Icon>
+  ),
   area: (
     <Icon>
       <rect x="5" y="5" width="14" height="14" rx="1.5" strokeDasharray="3 2.6" />

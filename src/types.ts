@@ -62,7 +62,7 @@ export interface MarkAnnotation extends Base {
   color: string;
 }
 
-export type ShapeKind = "line" | "arrow" | "rect" | "ellipse";
+export type ShapeKind = "line" | "arrow" | "curve" | "curvearrow" | "rect" | "ellipse";
 
 /** How a shape's outline is drawn. Missing means solid (older files). */
 export type LineDash = "solid" | "dots" | "short" | "long";
@@ -78,9 +78,33 @@ export interface ShapeAnnotation extends Base {
   color: string;
   width: number;
   dash?: LineDash;
+  /** Curves: the bend's control point (a quadratic curve from 1 to 2). */
+  cx?: number;
+  cy?: number;
+}
+
+export type MatrixBracket = "square" | "round";
+
+/** A maths matrix: brackets around a grid of typed cells. */
+export interface MatrixAnnotation extends Base {
+  kind: "matrix";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rows: number;
+  cols: number;
+  /** Row by row, rows * cols entries. */
+  cells: string[];
+  bracket: MatrixBracket;
+  color: string;
+  size: number;
+  font: FontFamily;
+  bold?: boolean;
 }
 
 export type Annotation =
+  | MatrixAnnotation
   | ShapeAnnotation
   | TextAnnotation
   | InkAnnotation
@@ -97,6 +121,7 @@ export type Tool =
   | "edittext" // retype a line of the PDF's own text
   | "area" // select a block of the page to move, cut or copy
   | ShapeKind
+  | "matrix"
   | "check"
   | "cross"
   | "place"; // placing a signature / initials / date stamp
