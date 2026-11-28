@@ -306,9 +306,14 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
         const pdf = await openPdf(bytes);
         // Blank pages added last time come back too.
         if (ex?.kind === "editable") {
+          // Number them straight after the original pages. (Blank pages that
+          // were added and then deleted leave gaps in the saved numbers.)
+          const n = pdf.pages.length;
           const blanks = ex.state.pages.filter((p) => p.blank);
           const made = await blankPages(blanks.map((p) => p.blank!));
-          blanks.forEach((p, i) => (pdf.pages[p.src] = made[i]));
+          pdf.pages.push(...made);
+          let k = 0;
+          ex.state.pages = ex.state.pages.map((p) => (p.blank ? { ...p, src: n + k++ } : p));
         }
         file?.pdf.destroy();
         // A tab opened in the background is hidden (width 0), so estimate
