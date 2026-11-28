@@ -19,7 +19,7 @@ import {
 import type { PDFPageProxy, Widget } from "./pdf";
 import { viewportFor } from "./pdf";
 import { embedEditable } from "./editable";
-import { arrowHead, rotatePoint, smoothPath } from "./geometry";
+import { arrowHead, dashPattern, rotatePoint, smoothPath } from "./geometry";
 import {
   FONTS,
   HIGHLIGHT_OPACITY,
@@ -198,17 +198,21 @@ export async function buildEditedPdf(
         page.pushOperators(popGraphicsState());
       } else if (a.kind === "shape") {
         const color = hexToRgb(a.color);
+        const dash = dashPattern(a.dash, a.width);
+        const dashed = dash ? { dashArray: dash } : {};
+        const border = dash ? { borderDashArray: dash, borderLineCap: LineCapStyle.Round } : {};
         if (a.shape === "line" || a.shape === "arrow") {
           const segs: [Point, Point][] = [[[a.x1, a.y1], [a.x2, a.y2]]];
           if (a.shape === "arrow") {
             const [h1, h2] = arrowHead(a.x1, a.y1, a.x2, a.y2, a.width);
             segs.push([h1, [a.x2, a.y2]], [h2, [a.x2, a.y2]]);
           }
-          for (const [p, q] of segs) {
+          // Only the shaft takes the line style; the arrowhead stays solid.
+          segs.forEach(([p, q], i) => {
             const [sx, sy] = toPdf(p);
             const [ex, ey] = toPdf(q);
-            page.drawLine({ start: { x: sx, y: sy }, end: { x: ex, y: ey }, thickness: a.width, color, lineCap: LineCapStyle.Round });
-          }
+            page.drawLine({ start: { x: sx, y: sy }, end: { x: ex, y: ey }, thickness: a.width, color, lineCap: LineCapStyle.Round, ...(i === 0 ? dashed : {}) });
+          });
         } else {
           const [px1, py1] = toPdf([a.x1, a.y1]);
           const [px2, py2] = toPdf([a.x2, a.y2]);
@@ -216,8 +220,8 @@ export async function buildEditedPdf(
           const y = Math.min(py1, py2);
           const w = Math.abs(px2 - px1);
           const h = Math.abs(py2 - py1);
-          if (a.shape === "rect") page.drawRectangle({ x, y, width: w, height: h, borderColor: color, borderWidth: a.width });
-          else page.drawEllipse({ x: x + w / 2, y: y + h / 2, xScale: w / 2, yScale: h / 2, borderColor: color, borderWidth: a.width });
+          if (a.shape === "rect") page.drawRectangle({ x, y, width: w, height: h, borderColor: color, borderWidth: a.width, ...border });
+          else page.drawEllipse({ x: x + w / 2, y: y + h / 2, xScale: w / 2, yScale: h / 2, borderColor: color, borderWidth: a.width, ...border });
         }
       } else if (a.kind === "text") {
         if (!a.text.trim()) continue;

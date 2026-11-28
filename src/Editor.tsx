@@ -8,7 +8,7 @@ import { buildEditedPdf } from "./save";
 import { extractEditable } from "./editable";
 import { findMatches, type Match } from "./search";
 import { printPdf } from "./print";
-import { rotateAnnotation } from "./geometry";
+import { dashPattern, rotateAnnotation } from "./geometry";
 import { fetchPdf } from "./platform";
 import { HistoryPanel } from "./HistoryPanel";
 import { recordOpen, reopenFile, type HistoryEntry } from "./history";
@@ -21,6 +21,7 @@ import {
   type FieldValue,
   type FontFamily,
   type ImageAnnotation,
+  type LineDash,
   type TextAnnotation,
   type Tool,
 } from "./types";
@@ -28,6 +29,12 @@ import {
 const INK_COLORS = ["#1A1A1A", "#1F3A93", "#D93B3B", "#1F9D55", "#D97757"];
 const HIGHLIGHT_COLORS = ["#FFE14D", "#7CE38B", "#7CC7FF", "#FF9ECF", "#FFB561"];
 const MARKER_WIDTHS = [1.5, 3, 6];
+const LINE_DASHES: { id: LineDash; label: string }[] = [
+  { id: "solid", label: "Solid line" },
+  { id: "dots", label: "Dotted line" },
+  { id: "short", label: "Dashed line" },
+  { id: "long", label: "Long dashes" },
+];
 const HL_WIDTHS = [8, 12, 16];
 const FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 24, 32, 48];
 const MARK_SIZES = [10, 14, 20];
@@ -158,6 +165,7 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
   const [highlightColor, setHighlightColor] = useState(HIGHLIGHT_COLORS[0]);
   const [highlightWidth, setHighlightWidth] = useState(HL_WIDTHS[1]);
   const [markerWidth, setMarkerWidth] = useState(MARKER_WIDTHS[1]);
+  const [lineDash, setLineDash] = useState<LineDash>("solid");
   const [fontSize, setFontSize] = useState(11);
   const [font, setFont] = useState<FontFamily>("helvetica");
   const [bold, setBold] = useState(false);
@@ -862,6 +870,10 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
     setMarkerWidth(wd);
     if (!selHl) applyToSelected({ width: wd }, ["ink", "shape"]);
   };
+  const pickDash = (d: LineDash) => {
+    setLineDash(d);
+    applyToSelected({ dash: d === "solid" ? undefined : d }, ["shape"]);
+  };
   const pickHlWidth = (wd: number) => {
     setHighlightWidth(wd);
     if (selHl) applyToSelected({ width: wd }, ["ink"]);
@@ -1140,6 +1152,7 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
       zoom,
       color,
       markerWidth,
+      lineDash,
       highlightColor,
       highlightWidth,
       fontSize,
@@ -1210,7 +1223,7 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
       finishEdit,
       setField,
     }),
-    [tool, zoom, color, markerWidth, highlightColor, highlightWidth, fontSize, font, bold, markSize, selectedId, editingId, commitAnns, place, checkpoint, updateLive, finishEdit, setField, file, pendingBlock, commitBlock],
+    [tool, zoom, color, markerWidth, lineDash, highlightColor, highlightWidth, fontSize, font, bold, markSize, selectedId, editingId, commitAnns, place, checkpoint, updateLive, finishEdit, setField, file, pendingBlock, commitBlock],
   );
 
   useEffect(() => {
@@ -1503,6 +1516,21 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
                   <span className="dot" style={{ width: wd * 2 + 2, height: wd * 2 + 2 }} />
                 </button>
               ))}
+            </div>
+          )}
+          {(shapeTool || sk === "shape") && (
+            <div className="opt">
+              <span className="label">Line</span>
+              {LINE_DASHES.map(({ id, label }) => {
+                const cur = sk === "shape" ? ((selected as { dash?: LineDash }).dash ?? "solid") : lineDash;
+                return (
+                  <button key={id} className={`chip dash-chip ${cur === id ? "on" : ""}`} onClick={() => pickDash(id)} title={label} aria-label={label}>
+                    <svg width="32" height="10" viewBox="0 0 32 10" aria-hidden="true">
+                      <line x1="3" y1="5" x2="29" y2="5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray={dashPattern(id, 1)?.join(" ")} />
+                    </svg>
+                  </button>
+                );
+              })}
             </div>
           )}
           {showFont && (

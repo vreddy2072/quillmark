@@ -64,6 +64,9 @@ export interface MarkAnnotation extends Base {
 
 export type ShapeKind = "line" | "arrow" | "rect" | "ellipse";
 
+/** How a shape's outline is drawn. Missing means solid (older files). */
+export type LineDash = "solid" | "dots" | "short" | "long";
+
 export interface ShapeAnnotation extends Base {
   kind: "shape";
   shape: ShapeKind;
@@ -74,6 +77,7 @@ export interface ShapeAnnotation extends Base {
   y2: number;
   color: string;
   width: number;
+  dash?: LineDash;
 }
 
 export type Annotation =

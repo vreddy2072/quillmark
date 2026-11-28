@@ -88,6 +88,19 @@ export function arrowHead(x1: number, y1: number, x2: number, y2: number, width:
   ];
 }
 
+/**
+ * Dash pattern (on, off) for a line style, scaled to the line width. Lines
+ * use round caps, which add half the width to each end of every dash, so
+ * "dots" are zero-length dashes and the gaps leave room for the caps.
+ */
+export function dashPattern(dash: string | undefined, width: number): number[] | undefined {
+  const u = Math.max(width, 1.5);
+  if (dash === "dots") return [0.01, u * 2];
+  if (dash === "short") return [u * 2, u * 3];
+  if (dash === "long") return [u * 6, u * 5];
+  return undefined;
+}
+
 /** Snap a drag for Shift: lines to 45° steps, boxes to squares/circles. */
 export function snapShape(shape: string, x0: number, y0: number, x1: number, y1: number): [number, number] {
   const dx = x1 - x0;

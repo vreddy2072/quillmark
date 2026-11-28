@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { backgroundHex, backgroundToAlpha, rgbHex, sampleBackground } from "./block";
 import { pdfjs, toViewRect, viewportFor, type PDFPageProxy, type Widget } from "./pdf";
-import { arrowHead, inkBounds, rotatePoint, smoothPath, snapShape } from "./geometry";
+import { arrowHead, dashPattern, inkBounds, rotatePoint, smoothPath, snapShape } from "./geometry";
 import {
   FONTS,
   HIGHLIGHT_OPACITY,
@@ -13,6 +13,7 @@ import {
   type PageRef,
   type Point,
   type ShapeAnnotation,
+  type LineDash,
   type ShapeKind,
   type TextAnnotation,
   type Tool,
@@ -31,6 +32,7 @@ export interface PageApi {
   zoom: number;
   color: string;
   markerWidth: number;
+  lineDash: LineDash;
   highlightColor: string;
   highlightWidth: number;
   fontSize: number;
@@ -398,6 +400,7 @@ export const PageView = memo(function PageView({ pdfPage, pageRef, annotations, 
             y2: box ? Math.max(draft.y0, draft.y1) : draft.y1,
             color: api.color,
             width: api.markerWidth,
+            ...(api.lineDash !== "solid" ? { dash: api.lineDash } : {}),
           },
           { keepTool: true },
         );
@@ -840,10 +843,11 @@ export const PageView = memo(function PageView({ pdfPage, pageRef, annotations, 
           else if (a.kind === "shape") {
             const line = a.shape === "line" || a.shape === "arrow";
             const head = a.shape === "arrow" ? arrowHead(a.x1, a.y1, a.x2, a.y2, a.width) : null;
-            const d = line
-              ? `M ${a.x1} ${a.y1} L ${a.x2} ${a.y2}` + (head ? ` M ${head[0][0]} ${head[0][1]} L ${a.x2} ${a.y2} L ${head[1][0]} ${head[1][1]}` : "")
-              : "";
-            const common = { fill: "none", stroke: a.color, strokeWidth: a.width, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+            const shaft = line ? `M ${a.x1} ${a.y1} L ${a.x2} ${a.y2}` : "";
+            const headD = head ? `M ${head[0][0]} ${head[0][1]} L ${a.x2} ${a.y2} L ${head[1][0]} ${head[1][1]}` : "";
+            const d = shaft + (headD ? ` ${headD}` : "");
+            const solid = { fill: "none", stroke: a.color, strokeWidth: a.width, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+            const common = { ...solid, strokeDasharray: dashPattern(a.dash, a.width)?.join(" ") };
             const hit = {
               fill: "none",
               stroke: "transparent",
@@ -861,7 +865,8 @@ export const PageView = memo(function PageView({ pdfPage, pageRef, annotations, 
               <g data-kind={`shape-${a.shape}`}>
                 {line ? (
                   <>
-                    <path d={d} {...common} pointerEvents="none" />
+                    <path d={shaft} {...common} pointerEvents="none" />
+                    {headD && <path d={headD} {...solid} pointerEvents="none" />}
                     <path d={d} {...hit} />
                   </>
                 ) : a.shape === "rect" ? (
@@ -922,11 +927,17 @@ export const PageView = memo(function PageView({ pdfPage, pageRef, annotations, 
           ))}
           {draft?.kind === "shape" &&
             (() => {
-              const st = { fill: "none", stroke: api.color, strokeWidth: api.markerWidth, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+              const solid = { fill: "none", stroke: api.color, strokeWidth: api.markerWidth, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+              const st = { ...solid, strokeDasharray: dashPattern(api.lineDash, api.markerWidth)?.join(" ") };
               const { shape, x0, y0, x1, y1 } = draft;
               if (shape === "line" || shape === "arrow") {
                 const hd = shape === "arrow" ? arrowHead(x0, y0, x1, y1, api.markerWidth) : null;
-                return <path d={`M ${x0} ${y0} L ${x1} ${y1}` + (hd ? ` M ${hd[0][0]} ${hd[0][1]} L ${x1} ${y1} L ${hd[1][0]} ${hd[1][1]}` : "")} {...st} />;
+                return (
+                  <>
+                    <path d={`M ${x0} ${y0} L ${x1} ${y1}`} {...st} />
+                    {hd && <path d={`M ${hd[0][0]} ${hd[0][1]} L ${x1} ${y1} L ${hd[1][0]} ${hd[1][1]}`} {...solid} />}
+                  </>
+                );
               }
               const rx = Math.abs(x1 - x0) / 2;
               const ry = Math.abs(y1 - y0) / 2;

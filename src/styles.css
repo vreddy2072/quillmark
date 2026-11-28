@@ -1855,3 +1855,12 @@ rect.whiteout:hover,
   height: 10px;
   margin: -5px 0 0 -5px;
 }
+
+/* Line style choices for lines, arrows and shapes */
+.rail .chip.dash-chip {
+  width: 42px;
+  color: #444;
+}
+.rail .chip.dash-chip.on {
+  color: #d97757;
+}
