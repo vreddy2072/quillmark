@@ -102,6 +102,13 @@ export const icons = {
       <path d="M14 3v5h5" />
     </Icon>
   ),
+  newFile: (
+    <Icon>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5" />
+      <path d="M14 3v5h5v4" />
+      <path d="M18 15v6M15 18h6" />
+    </Icon>
+  ),
   rotateLeft: (
     <Icon>
       <path d="M3 4v5h5" />

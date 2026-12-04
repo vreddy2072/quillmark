@@ -11,6 +11,7 @@ import { printPdf } from "./print";
 import { dashPattern, reshapeMatrix, rotateAnnotation } from "./geometry";
 import { fetchPdf } from "./platform";
 import { HistoryPanel } from "./HistoryPanel";
+import { NewDocDialog } from "./NewDocDialog";
 import { recordOpen, reopenFile, type HistoryEntry } from "./history";
 import {
   FONTS,
@@ -144,6 +145,8 @@ export interface OpenRequest {
   handle: FileHandle | null;
   /** Where the file was downloaded from (PDF links, file:// URLs). */
   url?: string;
+  /** A new blank PDF made in Quillmark: not saved anywhere yet. */
+  fresh?: boolean;
 }
 
 export interface EditorProps {
@@ -318,7 +321,7 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
   // ---- Opening -------------------------------------------------------------
 
   const loadFile = useCallback(
-    async (f: File, handle: FileHandle | null = null, url?: string) => {
+    async (f: File, handle: FileHandle | null = null, url?: string, fresh = false) => {
       setError(null);
       setBusy("Opening…");
       try {
@@ -342,7 +345,9 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
         file?.pdf.destroy();
         // A tab opened in the background is hidden (width 0), so estimate
         // the viewer width from the window: thumbnails + options rail.
-        const avail = (scrollRef.current?.clientWidth || document.documentElement.clientWidth - 240) - 96;
+        // An empty tab has no thumbnails or options rail yet, so leave room for them.
+        const viewerW = scrollRef.current?.clientWidth;
+        const avail = (viewerW ? viewerW - (file ? 0 : 64 + (sidebar ? 168 : 0)) : document.documentElement.clientWidth - 240) - 96;
         const maxW = Math.max(...pdf.pages.map((p) => viewportFor(p, 0).width));
         setZoom(Math.round(Math.min(1.5, Math.max(0.5, avail / maxW)) * 100) / 100);
         setFile({ name: f.name, bytes, pdf, handle, overwriteOk: false });
@@ -371,7 +376,9 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
         else if (ex?.kind === "changed-elsewhere")
           flash("This PDF was changed in another program after Quillmark saved it, so earlier Quillmark changes are now part of the page.");
         else if (pdf.widgets.length) flash(`This PDF has ${pdf.widgets.length} fillable fields. Click a field to fill it in.`);
-        recordOpen({ file: f, handle, url, pages: pdf.pages.length });
+        else if (fresh) flash("New blank PDF. Pick a tool to start, and Save asks where to keep it.");
+        // A new blank PDF goes into History once it has been saved.
+        if (!fresh) recordOpen({ file: f, handle, url, pages: pdf.pages.length });
       } catch (e) {
         console.error(e);
         setError(
@@ -383,14 +390,14 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
         setBusy(null);
       }
     },
-    [dirty, file],
+    [dirty, file, sidebar],
   );
 
   // The first file opens in this tab if it is empty; the rest open in new tabs.
   const openFiles = (list: OpenRequest[]) => {
     if (!list.length) return;
     if (!file && !busy) {
-      loadFile(list[0].file, list[0].handle, list[0].url);
+      loadFile(list[0].file, list[0].handle, list[0].url, list[0].fresh);
       onOpenMore(list.slice(1));
     } else onOpenMore(list);
   };
@@ -407,6 +414,13 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
     } else {
       pdfInput.current?.click();
     }
+  };
+
+  // New blank PDF: opens in this tab when it is empty, otherwise in a new tab.
+  const [newDialog, setNewDialog] = useState(false);
+  const createNew = (f: File) => {
+    setNewDialog(false);
+    openFiles([{ file: f, handle: null, fresh: true }]);
   };
 
   const openFromHistory = async (e: HistoryEntry) => {
@@ -432,7 +446,7 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
     if (opened.current) return;
     if (initial) {
       opened.current = true;
-      loadFile(initial.file, initial.handle, initial.url);
+      loadFile(initial.file, initial.handle, initial.url, initial.fresh);
     } else if (initialUrl) {
       opened.current = true;
       setBusy("Downloading…");
@@ -1482,6 +1496,9 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
               <span className="vsep" />
             </>
           )}
+          <button className="icon sm" onClick={() => setNewDialog(true)} title="New blank PDF" aria-label="New blank PDF">
+            {icons.newFile}
+          </button>
           <button className="icon sm" onClick={openDialog} title="Open PDF (Ctrl+O)" aria-label="Open PDF">
             {icons.open}
           </button>
@@ -1525,12 +1542,18 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
               <div className="empty">
                 <div className="empty-card">
                   <div className="empty-icon">{icons.file}</div>
-                  <h1>Open a PDF to start editing</h1>
+                  <h1>Open a PDF or start a new one</h1>
                   <p>Fill in, sign, add text, check boxes, highlight, white out and rearrange pages. Save merges your edits into the PDF.</p>
-                  <button className="primary big" onClick={openDialog}>
-                    {icons.open}
-                    <span>Open PDF</span>
-                  </button>
+                  <div className="empty-actions">
+                    <button className="primary big" onClick={openDialog}>
+                      {icons.open}
+                      <span>Open PDF</span>
+                    </button>
+                    <button className="ghost big" onClick={() => setNewDialog(true)}>
+                      {icons.newFile}
+                      <span>New blank PDF</span>
+                    </button>
+                  </div>
                   <p className="drop-hint">or drop a PDF file anywhere in this window</p>
                 </div>
               </div>
@@ -1731,6 +1754,7 @@ export function Editor({ active, initial, initialUrl, onStatus, onOpenMore, hist
         )}
       </div>
 
+      {newDialog && <NewDocDialog onCreate={createNew} onCancel={() => setNewDialog(false)} />}
       {sigDialog && <SignatureDialog kind={sigDialog} onDone={onSignatureDone} onCancel={() => setSigDialog(null)} />}
 
       {(busy || toast || error) && (

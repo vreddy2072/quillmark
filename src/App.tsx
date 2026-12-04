@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Editor, type OpenRequest } from "./Editor";
 import { icons } from "./icons";
+import { NewDocDialog } from "./NewDocDialog";
 import { newId } from "./types";
 import {
   DEFAULT_SETTINGS,
@@ -143,6 +144,24 @@ export function App() {
     setActiveId(t.id);
   };
 
+  // The + button offers a new blank PDF or an empty tab (to open a file in).
+  const [plusMenu, setPlusMenu] = useState(false);
+  const [newDialog, setNewDialog] = useState(false);
+  useEffect(() => {
+    if (!plusMenu) return;
+    const close = (e: PointerEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent && e.key !== "Escape") return;
+      if (e instanceof PointerEvent && (e.target as Element).closest?.(".tab-new-wrap")) return;
+      setPlusMenu(false);
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", close);
+    };
+  }, [plusMenu]);
+
   const closeTab = (id: string) => {
     const tab = tabs.find((t) => t.id === id);
     if (!tab) return;
@@ -241,9 +260,42 @@ export function App() {
             ))}
           </div>
           {!single && (
-            <button className="tab-new" onClick={newTab} title="New tab" aria-label="New tab">
-              {icons.plus}
-            </button>
+            <div className="tab-new-wrap">
+              <button
+                className="tab-new"
+                onClick={() => setPlusMenu((m) => !m)}
+                title="New"
+                aria-label="New"
+                aria-haspopup="menu"
+                aria-expanded={plusMenu}
+              >
+                {icons.plus}
+              </button>
+              {plusMenu && (
+                <div className="tab-menu" role="menu">
+                  <button
+                    role="menuitem"
+                    onClick={() => {
+                      setPlusMenu(false);
+                      setNewDialog(true);
+                    }}
+                  >
+                    {icons.newFile}
+                    <span>New blank PDF…</span>
+                  </button>
+                  <button
+                    role="menuitem"
+                    onClick={() => {
+                      setPlusMenu(false);
+                      newTab();
+                    }}
+                  >
+                    {icons.file}
+                    <span>New tab (open a PDF)</span>
+                  </button>
+                </div>
+              )}
+            </div>
           )}
           {isExtension && (
             <button className="tab-new tab-settings" onClick={openSettings} title="Quillmark settings" aria-label="Quillmark settings">
@@ -264,6 +316,15 @@ export function App() {
           onToggleHistory={toggleHistory}
         />
       ))}
+      {newDialog && (
+        <NewDocDialog
+          onCreate={(f) => {
+            setNewDialog(false);
+            addTabs([blank({ file: f, handle: null, fresh: true })], true);
+          }}
+          onCancel={() => setNewDialog(false)}
+        />
+      )}
     </div>
   );
 }
